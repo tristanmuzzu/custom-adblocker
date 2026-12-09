@@ -41,8 +41,30 @@
   const vw = () => window.innerWidth;
   const vh = () => window.innerHeight;
 
-  /** An element is a suspect overlay if it is big, floating, on top, and empty. */
+  /* The generic overlay rule only runs inside frames. Click-catchers live in
+   * the player embed; in a site's own page, a big empty floating layer is far
+   * more often the site's own furniture (a sign-up or consent modal's
+   * backdrop, a menu's click-outside-to-close layer), and hiding it breaks
+   * the site. The top frame still gets the ad-dialog signature and the
+   * off-site anchor check, and its popunders are stopped by page-shield
+   * whatever they are attached to. */
+  const IN_FRAME = window.top !== window;
+
+  /** Fully see-through: a modal backdrop is tinted, a click-catcher is not. */
+  const isSeeThrough = (cs) => {
+    if (Number(cs.opacity) < 0.05) return true;
+    if (cs.backdropFilter && cs.backdropFilter !== 'none') return false;
+    const bg = cs.backgroundColor;
+    if (bg === 'transparent') return true;
+    const m = /rgba?\(([^)]+)\)/.exec(bg || '');
+    if (!m) return false;
+    const parts = m[1].split(/[\s,\/]+/).filter(Boolean);
+    return parts.length === 4 && Number(parts[3]) === 0;
+  };
+
+  /** An element is a suspect overlay if it is big, floating, on top, empty and invisible. */
   const isSuspectOverlay = (el) => {
+    if (!IN_FRAME) return false;
     if (!(el instanceof HTMLElement)) return false;
     if (el === document.body || el === document.documentElement) return false;
     // Embedded content is content, whatever its geometry: an iframe has no
@@ -87,8 +109,9 @@
       (cs.backgroundImage && cs.backgroundImage !== 'none');
     if (hasRealContent) return false;
 
-    // An empty element that big, floating over everything, is a click-catcher.
-    return true;
+    // An empty, see-through element that big, floating over everything, is a
+    // click-catcher. A tinted one is a backdrop the user is meant to see.
+    return isSeeThrough(cs);
   };
 
   /* An ad SDK's dialog: measured on the ssflix.pro player embed 2026-09-18

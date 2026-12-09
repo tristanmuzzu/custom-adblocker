@@ -72,48 +72,6 @@
     }
   },
   {
-    "id": 2,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
-      "urlFilter": "||google-analytics.com^",
-      "excludedInitiatorDomains": [
-        "youtube.com",
-        "youtube-nocookie.com",
-        "googlesyndication.com",
-        "doubleclick.net"
-      ],
-      "resourceTypes": [
-        "script",
-        "xmlhttprequest",
-        "image",
-        "ping"
-      ]
-    }
-  },
-  {
-    "id": 3,
-    "priority": 1,
-    "action": {
-      "type": "block"
-    },
-    "condition": {
-      "urlFilter": "||googletagmanager.com^",
-      "excludedInitiatorDomains": [
-        "youtube.com",
-        "youtube-nocookie.com",
-        "googlesyndication.com",
-        "doubleclick.net"
-      ],
-      "resourceTypes": [
-        "script",
-        "xmlhttprequest"
-      ]
-    }
-  },
-  {
     "id": 4,
     "priority": 1,
     "action": {

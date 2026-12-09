@@ -120,16 +120,43 @@ const hostOf = (url) => {
   }
 };
 
-/* Hosts that may always be spawned as a new tab, on top of the stored
- * allowHosts: sign-in providers that arrive by redirect from a same-site
- * "/auth/..." URL, which no page-level announcement can vouch for. */
+/* Sign-in and payment: hosts that may always be spawned as a new tab or
+ * navigated to, on top of the stored allowHosts. Sign-in providers arrive by
+ * redirect from a same-site "/auth/..." URL, which no page-level announcement
+ * can vouch for, and send the tab back to the app when the user finishes,
+ * often after a server round trip longer than any gesture lease. Kept in
+ * step with SIGN_IN_HOSTS in page-shield.js. */
 const ALWAYS_ALLOW = [
   'accounts.google.com',
   'login.microsoftonline.com',
+  'login.live.com',
   'appleid.apple.com',
   'github.com',
+  'facebook.com',
+  'x.com',
+  'twitter.com',
+  'linkedin.com',
+  'discord.com',
   'paypal.com',
+  'checkout.stripe.com',
+  'auth0.com',
+  'okta.com',
 ];
+
+/** Is this URL a sign-in step: an identity provider, or an OAuth request? */
+const isSignIn = (url) => {
+  let u;
+  try {
+    u = new URL(url || '');
+  } catch {
+    return false;
+  }
+  if (!/^https?:$/.test(u.protocol)) return false;
+  const h = u.hostname;
+  if (ALWAYS_ALLOW.some((a) => h === a || h.endsWith('.' + a))) return true;
+  if (/[?&](client_id|redirect_uri)=/.test(u.search)) return true;
+  return /\/(__\/auth\/handler|oauth2?\/|openid-connect\/|saml2?\/)/i.test(u.pathname);
+};
 
 /* Hosts the general-purpose shield is deliberately absent from (see SCRIPTS),
  * so no page there can announce its own legitimate new tabs. */
@@ -389,7 +416,8 @@ const watched = new Set();
 /** Tabs already being closed; the judge runs from several events at once. */
 const closing = new Set();
 
-const allowed = (s, host) => [...s.allowHosts, ...ALWAYS_ALLOW].some((h) => same(h, host));
+const allowed = (s, host, url) =>
+  [...s.allowHosts, ...ALWAYS_ALLOW].some((h) => same(h, host)) || isSignIn(url);
 
 async function judgeNewTab(tab) {
   const openerTabId = spawned.get(tab.id)?.openerTabId;
@@ -425,7 +453,7 @@ async function judgeNewTab(tab) {
     if (own()) trusted.add(tab.id);
     return;
   }
-  if (allowed(s, host)) return;
+  if (allowed(s, host, url)) return;
 
   const strict = s.strictHosts.some((h) => same(h, parentHost));
   if (!strict) {
@@ -510,7 +538,9 @@ chrome.webNavigation.onCommitted.addListener(async (d) => {
   if (!s.enabled) return;
   if (s.pausedHosts.some((h) => same(h, fromHost))) return;
   if (UNSHIELDED.some((h) => same(h, fromHost))) return;
-  if (allowed(s, toHost)) return;
+  if (allowed(s, toHost, d.url)) return;
+  // Leaving a sign-in step is the provider handing the user back to the app.
+  if (isSignIn(from)) return;
   if (explained) return;
 
   lastCommitted.set(d.tabId, from);

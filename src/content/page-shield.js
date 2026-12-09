@@ -70,6 +70,43 @@
     return !!h && registrable(h) !== registrable(TOP_HOST);
   };
 
+  /* Sign-in and payment. A window toward an identity provider, or carrying
+   * an OAuth request, is the user signing in, never an ad: no ad network
+   * serves from these hosts, and a popunder has no reason to forge a
+   * client_id and redirect_uri. Sign-in SDKs often open their window after
+   * an await, or from a handler delegated to document, which the rules below
+   * would otherwise read as a popunder. Kept in step with SIGN_IN_HOSTS in
+   * background.js. */
+  const SIGN_IN_HOSTS = [
+    'accounts.google.com',
+    'login.microsoftonline.com',
+    'login.live.com',
+    'appleid.apple.com',
+    'github.com',
+    'facebook.com',
+    'x.com',
+    'twitter.com',
+    'linkedin.com',
+    'discord.com',
+    'paypal.com',
+    'checkout.stripe.com',
+    'auth0.com',
+    'okta.com',
+  ];
+  const isSignIn = (url) => {
+    let u;
+    try {
+      u = new URL(url, location.href);
+    } catch {
+      return false;
+    }
+    if (!/^https?:$/.test(u.protocol)) return false;
+    const h = u.hostname;
+    if (SIGN_IN_HOSTS.some((s) => h === s || h.endsWith('.' + s))) return true;
+    if (/[?&](client_id|redirect_uri)=/.test(u.search)) return true;
+    return /\/(__\/auth\/handler|oauth2?\/|openid-connect\/|saml2?\/)/i.test(u.pathname);
+  };
+
   /* ------------------------------------------------------------------ *
    * 0. What the user actually did.
    *
@@ -99,22 +136,45 @@
     window.addEventListener(type, (e) => noteGesture(e, 3000), true);
   }
   window.addEventListener('contextmenu', (e) => noteGesture(e, 30000), true);
-  // A control pressed in the top frame may send the tab wherever it likes
-  // for a moment: checkout, SSO, "continue to partner". A press inside a
-  // frame (the player) does not vouch for the top frame's whereabouts.
+  /* A control pressed in the top frame may send the tab wherever it likes
+   * for a while: checkout, SSO, "continue to partner". Sign-in forms post,
+   * wait on the server, then redirect, so the lease covers a slow login
+   * rather than only an instant one, and Enter in a field or a submitted
+   * form counts as pressing the control. A press inside a frame (the player)
+   * does not vouch for the top frame's whereabouts. */
+  const NAV_LEASE = 10000;
+  /** When a control in this frame was last pressed by the user. */
+  let lastControl = 0;
+  const pressedControl = () => {
+    lastControl = Date.now();
+    if (window.top === window) expect('nav:*', NAV_LEASE);
+  };
   window.addEventListener(
     'click',
     (e) => {
-      if (!e.isTrusted || window.top !== window) return;
+      if (!e.isTrusted) return;
       const t = e.target;
-      if (t && t.closest && t.closest(INTERACTIVE)) expect('nav:*', 3000);
+      if (t && t.closest && t.closest(INTERACTIVE)) pressedControl();
     },
     true
   );
   window.addEventListener(
     'keydown',
     (e) => {
-      if (e.key === 'Enter' || e.key === ' ') noteGesture(e, 3000);
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      noteGesture(e, 3000);
+      if (!e.isTrusted) return;
+      const t = e.target;
+      // Space in a text field is typing, not pressing anything.
+      const sel = e.key === 'Enter' ? INTERACTIVE : 'a[href], button, summary, [role="button"], [role="link"]';
+      if (t && t.closest && t.closest(sel)) pressedControl();
+    },
+    true
+  );
+  window.addEventListener(
+    'submit',
+    (e) => {
+      if (e.isTrusted) pressedControl();
     },
     true
   );
@@ -213,9 +273,17 @@
     const asked =
       (host && lastLink.host === host && Date.now() - lastLink.t < 3000) || fromControlClick();
     if (asked) return { why: '', vouch: host || '*' };
+    if (dest && isSignIn(dest)) return { why: '', vouch: host };
     if (dest && !isThirdParty(dest)) return { why: '' };
     const e = window.event;
-    if (!e) return { why: 'opened after the gesture, not from it' };
+    if (!e) {
+      // A sign-in or share SDK that awaits between the press and the open
+      // often opens a blank window and sends it on afterwards. Let that
+      // through unvouched right after a real control press: the tab guard
+      // still closes it if it is sent anywhere but a sign-in or this site.
+      if (!dest && Date.now() - lastControl < 1500) return { why: '' };
+      return { why: 'opened after the gesture, not from it' };
+    }
     if (!CLICK_EVENTS.has(e.type)) return { why: `opened from ${e.type}, not from a click` };
     return { why: 'opened by a page-wide listener, not a control' };
   };
@@ -436,12 +504,27 @@
    * 5. Assorted nuisance APIs.
    * ------------------------------------------------------------------ */
 
-  // Auto-deny notification prompts instead of showing them.
+  /* Notification spam: "click Allow to prove you are not a robot" pages ask
+   * the moment they load. A site the user is using asks when they press
+   * "turn on notifications" (mail, chat, calendars), so a prompt that comes
+   * from a real gesture is shown as normal, and a site that already has an
+   * answer keeps getting it. Only an unprompted first ask is denied. */
+  const notificationAsked = () => {
+    try {
+      return Notification.permission !== 'default';
+    } catch {
+      return false;
+    }
+  };
+  const gestureNow = () => !!navigator.userActivation?.isActive;
   try {
     if (window.Notification) {
+      const original = Notification.requestPermission;
       Object.defineProperty(Notification, 'requestPermission', {
-        value: () => {
-          report('notification-request', location.href);
+        value: function requestPermission(callback) {
+          if (gestureNow() || notificationAsked()) return Reflect.apply(original, Notification, arguments);
+          report('notification-request', location.href, 'asked without you pressing anything');
+          if (typeof callback === 'function') callback('denied');
           return Promise.resolve('denied');
         },
         configurable: false,
@@ -451,11 +534,20 @@
     /* ignore */
   }
 
-  // Push subscriptions are how ad networks keep spamming after you close the tab.
+  // Push subscriptions are how those pages keep spamming after the tab is
+  // closed. Same rule: a site already granted, or a real press, passes.
   try {
     if (window.PushManager) {
-      PushManager.prototype.subscribe = function () {
-        report('push-subscribe', location.href);
+      const original = PushManager.prototype.subscribe;
+      PushManager.prototype.subscribe = function subscribe() {
+        let granted = false;
+        try {
+          granted = Notification.permission === 'granted';
+        } catch {
+          /* ignore */
+        }
+        if (granted || gestureNow()) return Reflect.apply(original, this, arguments);
+        report('push-subscribe', location.href, 'asked without you pressing anything');
         return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
       };
     }

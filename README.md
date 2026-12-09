@@ -4,6 +4,10 @@ A Manifest V3 extension for Chrome, Edge, Brave and other Chromium browsers.
 Blocks ads, popups and popunder tabs by behaviour, not just by domain list,
 and handles YouTube ads. One-click on/off and per-site pause.
 
+**1.9.4:** blocks ads only. Sign-in and sign-up pop-ups (Google and others),
+login redirects, modal backgrounds, notification prompts you ask for, and
+site analytics are no longer blocked.
+
 ## Install on Windows
 
 In PowerShell:

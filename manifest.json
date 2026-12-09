@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Custom Adblocker",
-  "version": "1.9.3",
+  "version": "1.9.4",
   "description": "Blocks ads, popups and popunder tabs by behaviour, not just by domain list. One-click on/off, per-site pause.",
   "minimum_chrome_version": "119",
   "permissions": [
