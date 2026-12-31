@@ -246,6 +246,27 @@
 
   const CLICK_EVENTS = new Set(['click', 'auxclick', 'keydown', 'keyup']);
 
+  /* A link does one thing: it goes where it points. If pressing one also opens
+   * a window toward some third site, an ad script has bound itself to the
+   * link. Only a real destination counts: `href="#"` and javascript: links are
+   * buttons in disguise, and a handler that has already cancelled the link has
+   * taken over from it. Refusing the window costs nothing here, because the
+   * link itself still works. */
+  const hookedLink = (host) => {
+    const e = window.event;
+    const a = e?.target?.closest?.('a[href]');
+    if (!a || !host || e.defaultPrevented) return false;
+    let u;
+    try {
+      u = new URL(a.href, location.href);
+    } catch {
+      return false;
+    }
+    if (!/^https?:$/.test(u.protocol)) return false;
+    if (u.href.split('#')[0] === location.href.split('#')[0]) return false;
+    return registrable(host) !== registrable(u.hostname) && registrable(host) !== registrable(TOP_HOST);
+  };
+
   /** Is the current call happening inside a click-type event, on a control? */
   const fromControlClick = () => {
     const e = window.event;
@@ -270,10 +291,11 @@
     if (!(win.navigator?.userActivation?.isActive)) return { why: 'no user gesture' };
     const dest = /^about:blank$/i.test(url) ? '' : url;
     const host = dest ? hostOf(dest) : '';
+    if (dest && isSignIn(dest)) return { why: '', vouch: host };
+    if (hookedLink(host)) return { why: 'opened alongside a link that goes somewhere else' };
     const asked =
       (host && lastLink.host === host && Date.now() - lastLink.t < 3000) || fromControlClick();
     if (asked) return { why: '', vouch: host || '*' };
-    if (dest && isSignIn(dest)) return { why: '', vouch: host };
     if (dest && !isThirdParty(dest)) return { why: '' };
     const e = window.event;
     if (!e) {

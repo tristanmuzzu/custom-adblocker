@@ -133,6 +133,24 @@
       }
       .site input { accent-color: var(--hot); cursor: pointer; margin: 0; }
 
+      .partner {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 2px 2px 8px;
+        font-size: 11.5px;
+        color: var(--dim);
+      }
+      .partner .dot {
+        width: 7px;
+        height: 7px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--hot);
+      }
+      .partner.ok .dot { background: var(--on); }
+      .partner a { margin-left: auto; color: var(--text); }
+
       details { margin-top: 4px; }
       summary {
         cursor: pointer;
@@ -194,6 +212,7 @@
       button:hover { color: var(--text); border-color: var(--dim); }
       body.disabled .stat,
       body.disabled .site,
+      body.disabled .partner,
       body.disabled details { opacity: 0.42; pointer-events: none; }
     </style>
   </head>
@@ -213,6 +232,11 @@
       <div class="host" id="host">—</div>
       <label><input type="checkbox" id="paused" /> Pause on this site</label>
       <label><input type="checkbox" id="strict" /> Strict: close any tab this site opens</label>
+    </div>
+
+    <div class="partner" id="partner">
+      <span class="dot"></span><span id="partnerText"></span>
+      <a id="partnerLink" href="https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh" target="_blank" hidden>Get it</a>
     </div>
 
     <div class="notice" id="notice" hidden>

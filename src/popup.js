@@ -32,6 +32,7 @@ async function render() {
     log: [],
     totalBlocked: 0,
     ytAdProbe: null,
+    ublock: false,
   });
   const host = await currentHost();
 
@@ -42,6 +43,12 @@ async function render() {
   const pausedHere = s.pausedHosts.some((h) => registrable(h) === registrable(host));
   $('notice').hidden = !(s.enabled && !pausedHere && probeFresh && probe.ok === false &&
     /(^|\.)youtube(-nocookie)?\.com$/.test(host));
+
+  $('partner').classList.toggle('ok', s.ublock);
+  $('partnerText').textContent = s.ublock
+    ? 'uBlock Lite is on: banners and YouTube'
+    : 'uBlock Lite is missing: banners will show';
+  $('partnerLink').hidden = s.ublock;
 
   document.body.classList.toggle('disabled', !s.enabled);
   $('status').textContent = s.enabled ? 'Protection on' : 'Paused everywhere';

@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Custom Adblocker",
-  "version": "1.9.4",
-  "description": "Blocks ads, popups and popunder tabs by behaviour, not just by domain list. One-click on/off, per-site pause.",
+  "version": "2.0.0",
+  "description": "Stops popups, popunder tabs and click traps by behaviour. Pairs with uBlock Origin Lite, which handles banners and YouTube.",
   "minimum_chrome_version": "119",
   "permissions": [
     "declarativeNetRequest",
+    "management",
     "storage",
     "tabs",
     "scripting",

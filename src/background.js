@@ -196,6 +196,32 @@ const isExpected = (tabId, host) => {
   return (m.get('*') || 0) > now || (m.get(registrable(host)) || 0) > now;
 };
 
+/* ------------------------------------------------------------------ *
+ * Sharing the browser with uBlock Origin.
+ *
+ * A list-based blocker is only as good as its last update, and uBlock's
+ * lists and YouTube scriptlets are updated several times a week by people
+ * who do nothing else. This extension's own YouTube layer is the opposite
+ * case: good on the day it was written, stale after YouTube's next change.
+ *
+ * Two extensions rewriting the same player response is worse than either
+ * alone, because each one's recovery reads the other's edits as YouTube
+ * misbehaving. So exactly one of them owns YouTube: uBlock when it is
+ * installed and on, this extension when it is not. Everything else here is
+ * behavioural and overlaps with nothing uBlock does.
+ * ------------------------------------------------------------------ */
+const YOUTUBE_LAYER = new Set(['youtube', 'youtube-nag']);
+const isUblock = (e) => e.type === 'extension' && /^uBlock Origin( Lite)?$/.test(e.name);
+
+/** Is a uBlock extension installed and switched on? */
+async function ublockActive() {
+  try {
+    return (await chrome.management.getAll()).some((e) => isUblock(e) && e.enabled);
+  } catch {
+    return false; // cannot tell: keep our own layer rather than leave a gap
+  }
+}
+
 async function state() {
   const s = await chrome.storage.local.get(DEFAULTS);
   return { ...DEFAULTS, ...s };
@@ -212,6 +238,8 @@ const applyState = () => (applying = applying.then(applyStateNow, applyStateNow)
 
 async function applyStateNow() {
   const s = await state();
+  const ublock = await ublockActive();
+  if (s.ublock !== ublock) await chrome.storage.local.set({ ublock });
 
   // Layer 1: network rules.
   try {
@@ -273,6 +301,7 @@ async function applyStateNow() {
     // (YouTube), and overwriting those with the paused-host list would put the
     // general-purpose layers back onto YouTube the moment any site is paused.
     for (const sc of SCRIPTS) {
+      if (ublock && YOUTUBE_LAYER.has(sc.id)) continue;
       const exclude = [...(sc.excludeMatches || []), ...excludeMatches];
       try {
         await chrome.scripting.registerContentScripts([
@@ -322,6 +351,13 @@ chrome.runtime.onInstalled.addListener(async () => {
 
 chrome.runtime.onStartup.addListener(applyState);
 
+// uBlock installed, removed or switched: YouTube changes hands right away.
+for (const event of ['onInstalled', 'onUninstalled', 'onEnabled', 'onDisabled']) {
+  chrome.management?.[event].addListener(() => {
+    applyState();
+  });
+}
+
 // The popup writes to storage; the switch takes effect from here.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
@@ -370,6 +406,8 @@ chrome.tabs.onRemoved.addListener((id) => {
   watched.delete(id);
   closing.delete(id);
   unvouched.delete(id);
+  lastCommitted.delete(id);
+  broughtBack.delete(id);
   chrome.storage.session?.remove(`hello:${id}`).catch(() => {});
 });
 
@@ -506,6 +544,27 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   judgeNewTab(tab);
 });
 
+/* A page-spawned tab whose destination an ad blocker refused to load is an ad
+ * tab, whoever vouched for it: an ad script bound to a real button makes the
+ * press look asked for. The refusal (ours or uBlock's) leaves the tab behind
+ * as an error page that no content script can reach, so it is closed here. */
+chrome.webNavigation.onErrorOccurred?.addListener(async (d) => {
+  if (d.frameId !== 0 || d.error !== 'net::ERR_BLOCKED_BY_CLIENT') return;
+  const from = spawned.get(d.tabId);
+  if (!from || Date.now() - from.born > WATCH_MS || closing.has(d.tabId)) return;
+  const s = await state();
+  if (!s.enabled) return;
+  const parentHost = await chrome.tabs
+    .get(from.openerTabId)
+    .then((t) => hostOf(t.url))
+    .catch(() => '');
+  if (parentHost && s.pausedHosts.some((h) => same(h, parentHost))) return;
+  if (!spawned.has(d.tabId) || closing.has(d.tabId)) return;
+  closing.add(d.tabId);
+  await chrome.tabs.remove(d.tabId).catch(() => {});
+  await record('popunder-tab', d.url, parentHost, 'leads to a blocked ad address');
+});
+
 /* ------------------------------------------------------------------ *
  * Hijack guard: the same judgement, for the tab itself.
  *
@@ -521,15 +580,30 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
  * ------------------------------------------------------------------ */
 const lastCommitted = new Map();
 
+/* A site that has moved looks like a hijack once: its old address sends the
+ * tab to the new one with nothing pressed. Undoing that loads the old address,
+ * which redirects again, and the tab never settles (dailymail.co.uk to
+ * dailymail.com, 2026-12-31). A hijack needs a fresh click on the page after
+ * each return; a move repeats by itself, before the page has settled. So a
+ * tab that heads for the same site again without ever landing back, or within
+ * moments of landing, is let go. Later than that, it is judged afresh.
+ * tabId -> { host, landed: when the page it was returned to loaded, or 0 } */
+const broughtBack = new Map();
+const SETTLE_MS = 5000;
+
 chrome.webNavigation.onCommitted.addListener(async (d) => {
   if (d.frameId !== 0) return;
   const from = lastCommitted.get(d.tabId) || '';
   lastCommitted.set(d.tabId, d.url);
+  const back = broughtBack.get(d.tabId);
+  if (back && !back.landed && same(hostOf(d.url), hostOf(from))) back.landed = Date.now();
   if (d.transitionType !== 'link') return;
   if (!/^https?:/i.test(from) || !/^https?:/i.test(d.url)) return;
   const fromHost = hostOf(from);
   const toHost = hostOf(d.url);
   if (!fromHost || !toHost || same(fromHost, toHost)) return;
+  const repeat =
+    !!back && same(back.host, toHost) && (!back.landed || Date.now() - back.landed < SETTLE_MS);
   // Decide from what was announced before the navigation, not after: the
   // page that just arrived is already sending its own hello.
   const explained =
@@ -542,7 +616,9 @@ chrome.webNavigation.onCommitted.addListener(async (d) => {
   // Leaving a sign-in step is the provider handing the user back to the app.
   if (isSignIn(from)) return;
   if (explained) return;
+  if (repeat) return;
 
+  broughtBack.set(d.tabId, { host: toHost, landed: 0 });
   lastCommitted.set(d.tabId, from);
   await chrome.tabs.update(d.tabId, { url: from }).catch(() => {});
   await record('hijack', d.url, fromHost, 'the page sent itself to another site; brought back');

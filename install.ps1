@@ -57,6 +57,10 @@ Finish in the browser (one time only):
   1. Turn on 'Developer mode' (top right of the extensions page).
   2. Click 'Load unpacked' and choose: $target
   3. Pin 'Custom Adblocker' from the puzzle-piece menu.
+  4. Add uBlock Origin Lite (free). It blocks banners and YouTube ads:
+     https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh
+
+If the extensions page did not open, type chrome://extensions in the address bar.
 
 To update later: run this script again, then click the reload arrow on the
 Custom Adblocker card and refresh open tabs.
